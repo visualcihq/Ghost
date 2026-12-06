@@ -53,7 +53,7 @@ function FieldGroup({ className, ...props }: React.ComponentProps<'div'>) {
 }
 
 // Auto-width hidden labels can extend the scrollable area beyond narrow fields.
-const fieldVariants = cva('group/field flex w-full gap-2', {
+const fieldVariants = cva('group/field flex w-full gap-2 data-[invalid=true]:text-destructive', {
   variants: {
     orientation: {
       vertical: [
