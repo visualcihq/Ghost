@@ -1,0 +1,90 @@
+name: VisualCI
+
+# Screenshots every Shade Storybook story in the light and dark schemes and
+# sends them to VisualCI, which shows the stories a pull request changes for review.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visualci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: 26.14.0
+
+jobs:
+  storybook:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-node-pnpm
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          install-args: --filter @tryghost/shade...
+          store-cache: 'false'
+      - name: Build Storybook
+        working-directory: clients/shade
+        run: pnpm build-storybook
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: storybook-static
+          path: clients/shade/storybook-static/
+          retention-days: 1
+
+  screenshots:
+    needs: storybook
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        scheme: [light, dark]
+        shard: ["1/2", "2/2"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: clients/shade/.storybook
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: storybook-static
+          path: storybook-static
+      - name: Screenshot every story (${{ matrix.scheme }} ${{ matrix.shard }})
+        run: |
+          mkdir -p /tmp/pw && cp clients/shade/.storybook/visualci-shots.mjs /tmp/pw/
+          cd /tmp/pw && npm init -y >/dev/null && npm i --no-audit --no-fund playwright@1.65.2 >/dev/null
+          node /tmp/pw/visualci-shots.mjs "$GITHUB_WORKSPACE/storybook-static" "$GITHUB_WORKSPACE/visualci-out" ${{ matrix.scheme }} --shard=${{ matrix.shard }}
+        env:
+          HOME: /root
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visualci-${{ matrix.scheme }}-${{ strategy.job-index }}
+          path: visualci-out/
+          retention-days: 1
+
+  upload:
+    needs: screenshots
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          sparse-checkout: visualci.yml
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: visualci-*
+          path: visualci-out
+          merge-multiple: true
+      - uses: DocSpring/visualci/clients/github-action@v0.2.33
+        with:
+          token: ${{ secrets.VISUALCI_TOKEN }}
+          upload: visualci-out
